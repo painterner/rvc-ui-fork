@@ -1,5 +1,7 @@
 import os
+from functools import wraps
 
+import torch
 from fairseq import checkpoint_utils
 
 
@@ -20,10 +22,25 @@ def get_index_path_from_model(sid):
 
 
 def load_hubert(config):
-    models, _, _ = checkpoint_utils.load_model_ensemble_and_task(
-        ["assets/hubert/hubert_base.pt"],
-        suffix="",
-    )
+    # Monkey-patch torch.load to work with fairseq checkpoints on PyTorch 2.6+
+    # where weights_only defaults to True
+    original_load = torch.load
+
+    @wraps(original_load)
+    def patched_load(*args, **kwargs):
+        if "weights_only" not in kwargs:
+            kwargs["weights_only"] = False
+        return original_load(*args, **kwargs)
+
+    torch.load = patched_load
+    try:
+        models, _, _ = checkpoint_utils.load_model_ensemble_and_task(
+            ["assets/hubert/hubert_base.pt"],
+            suffix="",
+        )
+    finally:
+        torch.load = original_load
+
     hubert_model = models[0]
     hubert_model = hubert_model.to(config.device)
     if config.is_half:
